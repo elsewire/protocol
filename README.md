@@ -1,6 +1,6 @@
 # Elsewire Protocol
 
-The [Elsewire 0.2.0 schema](awakening.proto) defines the Protobuf messages that clients and [Core](https://github.com/elsewire/server-core) exchange for accounts, profiles, direct messages and file transfers. Conversations stay on one instance. The operator can read messages and attachments.
+The [Elsewire 0.3.0 schema](awakening.proto) defines the Protobuf messages that clients and [Core](https://github.com/elsewire/server-core) exchange for accounts, profiles, direct messages and file transfers. Conversations stay on one instance. The operator can read messages and attachments.
 
 ## Build and inspect
 
@@ -25,7 +25,16 @@ The [wire tests](tests/wire.rs) cover the request and response variants, a fixed
 
 1. Send one version 1 `Request` to `POST /v1` over HTTPS with content type `application/x-protobuf`. Reserve HTTP for loopback development.
 2. On HTTP 200, decode `Response` and inspect `result`. An `error` is an application failure. Respect `retry_after_seconds` and reject missing operations or results. Never log the payload.
-3. Request an email code before signup. Signup and login return a `Session`. Keep its 32-byte token private and send it in `Request.token` for all authenticated operations. Identify accounts by instance and numeric ID. Usernames can change.
+3. For email signup, request a verification code. A completed sign-in returns a `Session`. Keep its 32-byte token private and send it in `Request.token` for all authenticated operations. Identify accounts by instance and numeric ID. Usernames can change.
+
+## Authentication
+
+Version 1 adds `Request.auth` and `Response.auth`. Check the outer response first. A completed login returns a session at the top level, while a challenge or second factor arrives in `AuthResult`.
+
+1. Fetch capabilities. Match the instance and canonical origin to the selected server before submitting proofs or credentials. An empty `rp_id` disables passkeys.
+2. Start an operation with `AuthBegin`, a fresh random 16-byte request ID and the device public key. Sign [the transcript](src/lib.rs) with the P-256 device key. Key signup, login and replacement also require an Ed25519 account signature over the same bytes. The [schema](awakening.proto) specifies the byte order and field encoding.
+3. Return `AuthFinish` with the challenge nonce and required proofs. If Identity returns `TotpRequired`, submit the ticket and a fresh six-digit code via `VerifyTotp`. Restart sign-in after a rejected code.
+4. Poll security events with a separate cursor. For recovery, use the start request ID as `target_id` when cancelling or completing the reset. Respect the server's readiness and expiry times.
 
 ## Direct messages
 
