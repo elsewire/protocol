@@ -43,6 +43,14 @@ fn signup_to_inbox() {
         Op::Lookup(Lookup {
             username: "@bob".into(),
         }),
+        Op::Upload(Upload {
+            recipient: Some(bob.clone()),
+            request_id: vec![42; 16],
+            attachment: Some(attachment()),
+            offset: 0,
+            data: b"abc".to_vec(),
+            text: "Notes".into(),
+        }),
         Op::CatchUp(CatchUp {
             after: 12,
             limit: 50,
@@ -68,6 +76,9 @@ fn signup_to_inbox() {
     };
     for result in [
         Outcome::Ok(Empty {}),
+        Outcome::Chunk(Chunk {
+            data: b"abc".to_vec(),
+        }),
         Outcome::Session(Session {
             profile: Some(profile.clone()),
             token: vec![8; 32],
@@ -124,6 +135,47 @@ fn retried_send_matches_v1_fixture() {
 
 #[test]
 fn unknown_operation_has_no_fallback() {
-    let req = Request::decode(&[8, 1, 0xa2, 1, 0][..]).unwrap();
+    let req = Request::decode(&[8, 1, 0xb2, 1, 0][..]).unwrap();
     assert_eq!(req.op, None);
+}
+
+#[test]
+fn second_download_chunk_matches_v1_fixture() {
+    let bytes = [8, 1, 0xaa, 1, 6, 8, 1, 16, 0x80, 0x80, 16];
+    let request = Request::decode(bytes.as_slice()).unwrap();
+    assert_eq!(
+        request.op,
+        Some(Op::Download(Download {
+            message_id: 1,
+            offset: 256 * 1024,
+        }))
+    );
+    assert_eq!(request.encode_to_vec(), bytes);
+}
+
+fn attachment() -> Attachment {
+    Attachment {
+        filename: "notes.txt".into(),
+        mime: "text/plain".into(),
+        size: 3,
+        // SHA-256 of b"abc".
+        sha256: vec![
+            0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae,
+            0x22, 0x23, 0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61,
+            0xf2, 0x00, 0x15, 0xad,
+        ],
+    }
+}
+
+#[test]
+fn message_attachment_matches_v1_fixture() {
+    // Field 10 follows a legacy message ID. The attachment occupies 59 bytes.
+    let mut bytes = b"\x08\x01\x52\x3b\x0a\x09notes.txt\x12\x0atext/plain\x18\x03\x22\x20".to_vec();
+    let file = attachment();
+    bytes.extend_from_slice(&file.sha256);
+    let message = Message::decode(bytes.as_slice()).unwrap();
+    assert_eq!(message.message_id, 1);
+    assert_eq!(message.attachment, Some(file));
+    assert_eq!(message.encode_to_vec(), bytes);
+    assert!(Message::decode(&bytes[..bytes.len() - 1]).is_err());
 }

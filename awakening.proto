@@ -10,6 +10,29 @@ message UpdateProfile { string username = 1; string display_name = 2; string bio
 message Lookup { string username = 1; }
 message Empty {}
 message Send { AccountId recipient = 1; string text = 2; bytes request_id = 3; }
+
+// Size and SHA-256 cover the complete file. The digest is 32 raw bytes.
+message Attachment {
+  string filename = 1;
+  string mime = 2;
+  uint64 size = 3;
+  bytes sha256 = 4;
+}
+// Repeat the same recipient, request ID, attachment and caption for each chunk.
+// Only the final chunk returns an accepted message. Earlier chunks return ok.
+message Upload {
+  AccountId recipient = 1;
+  bytes request_id = 2;
+  Attachment attachment = 3;
+  uint64 offset = 4;
+  bytes data = 5;
+  string text = 6;
+}
+// Both directions use byte offsets aligned to 256 KiB. Only the last chunk
+// may be shorter, and its length follows from the attachment size.
+message Download { uint64 message_id = 1; uint64 offset = 2; }
+message Chunk { bytes data = 1; }
+
 message CatchUp { uint64 after = 1; uint32 limit = 2; }
 message Delivered { uint64 message_id = 1; }
 message Request {
@@ -26,6 +49,8 @@ message Request {
     Send send = 17;
     CatchUp catch_up = 18;
     Delivered delivered = 19;
+    Upload upload = 20;
+    Download download = 21;
   }
 }
 message Session { bytes token = 1; Profile profile = 2; int64 expires_at_ms = 3; }
@@ -39,6 +64,7 @@ message Message {
   bool delivered = 7;
   string sender_username = 8;
   string recipient_username = 9;
+  Attachment attachment = 10;
 }
 message Event { uint64 cursor = 1; Message message = 2; }
 message Batch { repeated Event events = 1; bool more = 2; }
@@ -51,5 +77,6 @@ message Response {
     Message accepted = 13;
     Batch batch = 14;
     Failure error = 15;
+    Chunk chunk = 16;
   }
 }
