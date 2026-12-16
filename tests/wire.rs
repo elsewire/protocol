@@ -136,7 +136,7 @@ fn retried_send_matches_v1_fixture() {
 
 #[test]
 fn unknown_operation_has_no_fallback() {
-    let req = Request::decode(&[8, 1, 0xba, 1, 0][..]).unwrap();
+    let req = Request::decode(&[8, 1, 0xc2, 1, 0][..]).unwrap();
     assert_eq!(req.op, None);
 }
 
@@ -270,4 +270,39 @@ fn recovery_proof_binds_reset_and_request_target() {
         ..begin
     };
     assert_ne!(proof, auth_transcript("i", "o", &changed, &challenge));
+}
+
+#[test]
+fn community_tags_and_membership_values_are_stable() {
+    use community_request::Action;
+    let list = Request {
+        version: 1,
+        op: Some(Op::Community(CommunityRequest {
+            action: Some(Action::List(Empty {})),
+        })),
+        ..Default::default()
+    };
+    assert_eq!(list.encode_to_vec(), [8, 1, 0xba, 1, 2, 10, 0]);
+    let response = Response {
+        result: Some(Outcome::Community(CommunityResult::default())),
+    };
+    assert_eq!(response.encode_to_vec(), [0x92, 1, 0]);
+    for (role, number) in [
+        (RoomRole::Owner, 1),
+        (RoomRole::Admin, 2),
+        (RoomRole::Member, 3),
+        (RoomRole::Removed, 4),
+    ] {
+        assert_eq!(role as i32, number);
+        roundtrip(CommunityRequest {
+            action: Some(Action::SetMember(SetMember {
+                room_id: 7,
+                target: Some(AccountId {
+                    instance: "test.invalid".into(),
+                    id: 8,
+                }),
+                role: number,
+            })),
+        });
+    }
 }

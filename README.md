@@ -1,6 +1,6 @@
 # Elsewire Protocol
 
-The [Elsewire 0.3.0 schema](awakening.proto) defines the Protobuf messages that clients and [Core](https://github.com/elsewire/server-core) exchange for accounts, profiles, direct messages and file transfers. Conversations stay on one instance. The operator can read messages and attachments.
+The [Elsewire 0.4.0 schema](awakening.proto) defines the Protobuf messages that clients and [Core](https://github.com/elsewire/server-core) exchange for accounts, profiles, direct messages, file transfers, groups and channels. Conversations stay on one instance. The operator can read messages and attachments.
 
 ## Build and inspect
 
@@ -41,6 +41,16 @@ Version 1 adds `Request.auth` and `Response.auth`. Check the outer response firs
 Persist a random 16-byte `request_id`, recipient and text before sending. If the connection drops, retry with those same values. A conflicting reuse fails. An `accepted` result identifies a durable message. Delivery requires a later confirmation from the recipient client. Neither event tells you whether someone read the message.
 
 Start each new session at cursor zero. Set `catch_up.after` to the last committed inbox cursor for that session. Apply each event by server message ID and advance the cursor in the same local transaction. A replay can update an existing message with a delivery confirmation. Continue while `more` is true. Keep cursors and tokens separate across sessions, accounts and instances.
+
+## Groups and channels
+
+Version 1 adds `Request.community` (field 23) and `Response.community` (field 18). Use a 0.4.0 server for these actions. Room activity does not advance the direct inbox cursor or generate receipts.
+
+- `list` returns the caller's active `rooms` in descending ID order. To leave as a member or admin, send `set_member` with your own account as `target` and role `REMOVED`. Success returns the remaining rooms. Owners cannot leave.
+- `open`, `create`, `post`, `delete_post` and changes to other accounts return `detail` with the caller's role, active roster and up to 64 recent visible posts in ascending ID order.
+- Use a fresh 16-byte request ID for each creation or post. Retry with the same ID and payload after a lost reply. The server checks current access before returning an updated view. Reusing an ID with changed content can return `conflict`.
+
+Refresh after `forbidden`. An inaccessible room returns `not_found`. Discard stale detail on access loss. See [Messaging](https://github.com/elsewire/server-messaging#groups-and-channels) for posting rights, moderation and limits.
 
 ## Attachments
 
