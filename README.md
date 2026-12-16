@@ -1,6 +1,6 @@
 # Elsewire Protocol
 
-[Awakening 0.1.0](awakening.proto) defines the Protobuf messages that clients and [Core](https://github.com/elsewire/server-core) exchange for accounts, profiles and direct text. This early release supports conversations on one instance. The instance operator can read messages.
+The [Elsewire 0.2.0 schema](awakening.proto) defines the Protobuf messages that clients and [Core](https://github.com/elsewire/server-core) exchange for accounts, profiles, direct messages and file transfers. Conversations stay on one instance. The operator can read messages and attachments.
 
 ## Build and inspect
 
@@ -31,7 +31,19 @@ The [wire tests](tests/wire.rs) cover the request and response variants, a fixed
 
 Persist a random 16-byte `request_id`, recipient and text before sending. If the connection drops, retry with those same values. A conflicting reuse fails. An `accepted` result identifies a durable message. Delivery requires a later confirmation from the recipient client. Neither event tells you whether someone read the message.
 
-Set `catch_up.after` to the last committed inbox cursor. Apply each event by server message ID and advance the cursor in the same local transaction. A replay can update an existing message with a delivery confirmation. Continue while `more` is true. Keep cursors and tokens separate across accounts and instances.
+Start each new session at cursor zero. Set `catch_up.after` to the last committed inbox cursor for that session. Apply each event by server message ID and advance the cursor in the same local transaction. A replay can update an existing message with a delivery confirmation. Continue while `more` is true. Keep cursors and tokens separate across sessions, accounts and instances.
+
+## Attachments
+
+Elsewire 0.2.0 keeps wire version 1 and adds `upload`, `download` and an optional `Message.attachment`. **Upgrade every session before sending files.** The 0.1.0 client ignores unknown fields and rejects messages with empty text, which can block catch-up.
+
+1. Choose a new 16-byte request ID. Prepare an `Attachment` with the total size in bytes, raw 32-byte SHA-256 digest, filename and MIME type. Send one file per message. A caption in `Upload.text` is optional and limited to 4,096 UTF-8 bytes without NULs.
+2. Upload sequentially from offset zero. Each request carries the same metadata, request ID, recipient and caption. Use 262,144-byte chunks and the exact remainder for the last chunk. Wait for `ok` before advancing. The final chunk returns `accepted`. Retry an uncertain chunk unchanged. A skipped offset or conflicting replay returns `conflict`.
+3. Both participants receive attachment metadata through normal catch-up. A delivery event does not imply a download. Each authenticated `Download` names the message ID and an aligned offset. Verify each returned chunk length and compare the complete digest before opening a file. Treat filenames, MIME types and contents as untrusted. Never use a supplied filename as a path.
+
+Files must be 1–2,000,000,000 bytes. By default the sender has 50,000,000,000 bytes across pending and accepted uploads. Operators may reduce these limits. Handle `file_too_large` and `quota_exceeded` separately. Incomplete uploads may expire after 24 hours of inactivity. Restart an expired transfer from zero. A missing attachment or a request by another account returns `not_found`. An object store failure returns `unavailable`.
+
+Use filenames of at most 255 UTF-8 bytes without path separators or control characters. Empty names, `.` and `..` are invalid after trimming. MIME types are limited to 127 bytes and consist of two slash-separated tokens matching `[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*`. Use `application/octet-stream` for unknown types.
 
 ## Contributing
 
