@@ -80,6 +80,7 @@ fn signup_to_inbox() {
             data: b"abc".to_vec(),
         }),
         Outcome::Session(Session {
+            device: None,
             profile: Some(profile.clone()),
             token: vec![8; 32],
             expires_at_ms: 2_000_000_000_000,
@@ -135,7 +136,7 @@ fn retried_send_matches_v1_fixture() {
 
 #[test]
 fn unknown_operation_has_no_fallback() {
-    let req = Request::decode(&[8, 1, 0xb2, 1, 0][..]).unwrap();
+    let req = Request::decode(&[8, 1, 0xba, 1, 0][..]).unwrap();
     assert_eq!(req.op, None);
 }
 
@@ -178,4 +179,95 @@ fn message_attachment_matches_v1_fixture() {
     assert_eq!(message.attachment, Some(file));
     assert_eq!(message.encode_to_vec(), bytes);
     assert!(Message::decode(&bytes[..bytes.len() - 1]).is_err());
+}
+
+#[test]
+fn auth_is_additive_and_rejects_truncation() {
+    let request = Request {
+        version: 1,
+        token: vec![],
+        op: Some(Op::Auth(AuthRequest {
+            action: Some(auth_request::Action::Capabilities(Empty {})),
+        })),
+    };
+    assert_eq!(request.encode_to_vec(), [8, 1, 0xb2, 1, 2, 10, 0]);
+    assert!(Request::decode(&request.encode_to_vec()[..6]).is_err());
+    roundtrip(request);
+    let response = Response {
+        result: Some(Outcome::Auth(AuthResult {
+            step: Some(auth_result::Step::Challenge(AuthChallenge {
+                nonce: vec![5; 32],
+                ..Default::default()
+            })),
+        })),
+    };
+    assert_eq!(&response.encode_to_vec()[..2], &[0x8a, 1]);
+    roundtrip(response);
+}
+
+#[test]
+fn proof_binds_origin_purpose_keys_and_utf8_bytes() {
+    let begin = AuthBegin {
+        purpose: AuthPurpose::KeySignup as i32,
+        request_id: vec![2],
+        device_key: vec![3],
+        account_key: vec![4],
+        username: "u".into(),
+        display_name: "Δ".into(),
+        ..Default::default()
+    };
+    let challenge = AuthChallenge {
+        nonce: vec![1],
+        expires_at_ms: 258,
+        options_json: String::new(),
+    };
+    let proof = auth_transcript("i", "o", &begin, &challenge);
+    let expected = b"Elsewire/auth/v1\0\0\0\x01i\0\0\0\x01o\0\0\0\x01\x01\
+        \0\0\0\0\0\0\x01\x02\0\0\0\x01\0\0\0\x01\x02\0\0\0\x01\x03\0\0\0\x01\x04\
+        \0\0\0\x01u\0\0\0\x02\xce\x94\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    assert_eq!(proof, expected);
+    assert_ne!(proof, auth_transcript("o", "i", &begin, &challenge));
+}
+
+#[test]
+fn unknown_auth_steps_have_no_fallback() {
+    // Field 6 is unknown inside either nested oneof.
+    let request = Request::decode(&[8, 1, 0xb2, 1, 2, 0x32, 0][..]).unwrap();
+    let response = Response::decode(&[0x8a, 1, 2, 0x32, 0][..]).unwrap();
+    assert_eq!(request.op, Some(Op::Auth(AuthRequest { action: None })));
+    assert_eq!(
+        response.result,
+        Some(Outcome::Auth(AuthResult { step: None }))
+    );
+}
+
+#[test]
+fn recovery_proof_binds_reset_and_request_target() {
+    let begin = AuthBegin {
+        purpose: AuthPurpose::RecoveryFinish as i32,
+        reset: ResetTarget::Key as i32,
+        request_id: vec![1; 16],
+        device_key: vec![4; 65],
+        account_key: vec![3; 32],
+        target_id: vec![2; 16],
+        ..Default::default()
+    };
+    let challenge = AuthChallenge {
+        nonce: vec![9; 32],
+        expires_at_ms: 123,
+        options_json: String::new(),
+    };
+    let proof = auth_transcript("i", "o", &begin, &challenge);
+    let mut expected = vec![0, 0, 0, 3, 0, 0, 0, 16];
+    expected.extend([2; 16]);
+    expected.extend([0; 4]);
+    assert!(proof.ends_with(&expected));
+    let mut swapped = begin.clone();
+    std::mem::swap(&mut swapped.request_id, &mut swapped.target_id);
+    assert_ne!(proof, auth_transcript("i", "o", &swapped, &challenge));
+    let changed = AuthBegin {
+        reset: ResetTarget::Totp as i32,
+        ..begin
+    };
+    assert_ne!(proof, auth_transcript("i", "o", &changed, &challenge));
 }

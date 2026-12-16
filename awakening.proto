@@ -51,9 +51,10 @@ message Request {
     Delivered delivered = 19;
     Upload upload = 20;
     Download download = 21;
+    AuthRequest auth = 22;
   }
 }
-message Session { bytes token = 1; Profile profile = 2; int64 expires_at_ms = 3; }
+message Session { bytes token = 1; Profile profile = 2; int64 expires_at_ms = 3; Device device = 4; }
 message Message {
   uint64 message_id = 1;
   AccountId sender = 2;
@@ -78,5 +79,115 @@ message Response {
     Batch batch = 14;
     Failure error = 15;
     Chunk chunk = 16;
+    AuthResult auth = 17;
   }
+}
+
+// Never send Request.token for capabilities, primary authentication or TOTP login.
+message AuthRequest {
+  oneof action {
+    Empty capabilities = 1;
+    AuthBegin begin = 2;
+    AuthFinish finish = 3;
+    VerifyTotp verify_totp = 4;
+    SecurityPoll security = 5;
+  }
+}
+message AuthResult {
+  oneof step {
+    AuthCapabilities capabilities = 1;
+    AuthChallenge challenge = 2;
+    TotpRequired totp_required = 3;
+    TotpSetup totp_setup = 4;
+    SecurityState security = 5;
+  }
+}
+// An empty rp_id disables passkeys. HTTP is for loopback development only.
+message AuthCapabilities { string instance = 1; string origin = 2; string rp_id = 3; }
+enum AuthPurpose {
+  AUTH_PURPOSE_UNSPECIFIED = 0;
+  KEY_SIGNUP = 1;
+  KEY_LOGIN = 2;
+  PASSWORD_LOGIN = 3;
+  PASSKEY_LOGIN = 4;
+  TOTP_ENROLL = 5;
+  TOTP_CONFIRM = 6;
+  PASSKEY_ENROLL = 7;
+  DEVICE_REVOKE = 8;
+  RECOVERY_START = 9;
+  RECOVERY_CANCEL = 10;
+  RECOVERY_FINISH = 11;
+}
+enum ResetTarget {
+  RESET_TARGET_UNSPECIFIED = 0;
+  PASSWORD = 1;
+  TOTP = 2;
+  KEY = 3;
+  PASSKEYS = 4;
+}
+// Device key always required. request_id is a new random 16-byte operation ID.
+// target_id names a device to revoke or the start request_id for cancel/finish.
+// Send reset for all recovery actions. Send replacement account_key at key finish.
+// Reject fields unrelated to the selected purpose.
+message AuthBegin {
+  AuthPurpose purpose = 1;
+  bytes request_id = 2;
+  bytes device_key = 3;
+  bytes account_key = 4;
+  string username = 5;
+  string display_name = 6;
+  string email = 7;
+  ResetTarget reset = 8;
+  bytes target_id = 9;
+}
+message AuthChallenge {
+  bytes nonce = 1;
+  int64 expires_at_ms = 2;
+  string options_json = 3;
+}
+// Transcript prefix ASCII "Elsewire/auth/v1" followed by instance, origin,
+// nonce, expiry (i64), purpose (u32), request_id, device_key, account_key,
+// username, display_name, email, reset (u32), target_id, options_json.
+// Integers big-endian. Each bytes/string value has a u32 big-endian byte
+// length then exact octets (UTF-8 for strings), including empty defaults.
+// Device signs using SHA256withECDSA (P-256 uncompressed SEC1 key, DER signature).
+// Ed25519 signs the same bytes on key signup/login and key replacement.
+message AuthFinish {
+  bytes nonce = 1;
+  bytes device_signature = 2;
+  bytes account_signature = 3;
+  string password = 4;
+  string code = 5;
+  string credential_json = 6;
+}
+message TotpRequired { bytes ticket = 1; int64 expires_at_ms = 2; }
+message VerifyTotp { bytes ticket = 1; string code = 2; }
+message TotpSetup { bytes secret = 1; int64 expires_at_ms = 2; }
+message Device { bytes id = 1; int64 trusted_at_ms = 2; }
+message SecurityPoll { uint64 after = 1; }
+message Recovery {
+  bytes request_id = 1;
+  bytes device_id = 2;
+  ResetTarget reset = 3;
+  int64 ready_at_ms = 4;
+  int64 expires_at_ms = 5;
+}
+message SecurityEvent {
+  uint64 cursor = 1;
+  string kind = 2;
+  bytes request_id = 3;
+  bytes device_id = 4;
+  int64 created_at_ms = 5;
+  ResetTarget reset = 6;
+}
+message SecurityState {
+  int64 now_ms = 1;
+  Device current = 2;
+  repeated Device devices = 3;
+  bool totp_enabled = 4;
+  uint32 passkey_count = 5;
+  Recovery pending = 6;
+  repeated SecurityEvent events = 7;
+  bool more = 8;
+  bool key_account = 9;
 }
