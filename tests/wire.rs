@@ -136,7 +136,7 @@ fn retried_send_matches_v1_fixture() {
 
 #[test]
 fn unknown_operation_has_no_fallback() {
-    let req = Request::decode(&[8, 1, 0xc2, 1, 0][..]).unwrap();
+    let req = Request::decode(&[8, 1, 0xca, 1, 0][..]).unwrap();
     assert_eq!(req.op, None);
 }
 
@@ -305,4 +305,23 @@ fn community_tags_and_membership_values_are_stable() {
             })),
         });
     }
+}
+
+#[test]
+fn secret_poll_and_empty_ack_have_distinct_wire_tags() {
+    // Field 24 carries a poll with after=42 and no caller assertion.
+    let bytes = [8, 1, 0xc2, 1, 4, 0x1a, 2, 8, 42];
+    let request = Request::decode(bytes.as_slice()).unwrap();
+    assert_eq!(
+        request.op,
+        Some(Op::Secret(SecretRequest {
+            actor_mailbox: vec![],
+            action: Some(secret_request::Action::Poll(SecretPoll { after: 42 })),
+        }))
+    );
+    assert_eq!(request.encode_to_vec(), bytes);
+    let response = Response {
+        result: Some(Outcome::Secret(SecretResult::default())),
+    };
+    assert_eq!(response.encode_to_vec(), [0x9a, 1, 0]);
 }
