@@ -54,6 +54,7 @@ message Request {
     AuthRequest auth = 22;
     CommunityRequest community = 23;
     SecretRequest secret = 24;
+    VoiceRequest voice = 25;
   }
 }
 message Session { bytes token = 1; Profile profile = 2; int64 expires_at_ms = 3; Device device = 4; }
@@ -84,6 +85,7 @@ message Response {
     AuthResult auth = 17;
     CommunityResult community = 18;
     SecretResult secret = 19;
+    VoiceResult voice = 20;
   }
 }
 
@@ -247,3 +249,9 @@ message SecretResult {
   repeated SecretEnvelope envelopes = 1;
   bool more = 2;
 }
+
+// Volatile rendezvous. An empty request only drains this login's inbox.
+// Source is derived by Core. Media hints affect retention, never authenticity.
+message VoiceRequest { bytes destination = 1; bytes packet = 2; bool media = 3; }
+message VoicePacket { bytes source = 1; bytes packet = 2; bool media = 3; }
+message VoiceResult { repeated VoicePacket packets = 1; }

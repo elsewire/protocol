@@ -136,7 +136,7 @@ fn retried_send_matches_v1_fixture() {
 
 #[test]
 fn unknown_operation_has_no_fallback() {
-    let req = Request::decode(&[8, 1, 0xca, 1, 0][..]).unwrap();
+    let req = Request::decode(&[8, 1, 0xf2, 7, 0][..]).unwrap();
     assert_eq!(req.op, None);
 }
 
@@ -324,4 +324,29 @@ fn secret_poll_and_empty_ack_have_distinct_wire_tags() {
         result: Some(Outcome::Secret(SecretResult::default())),
     };
     assert_eq!(response.encode_to_vec(), [0x9a, 1, 0]);
+}
+
+#[test]
+fn empty_voice_poll_and_reply_use_dedicated_wire_tags() {
+    let request = Request::decode(&[8, 1, 0xca, 1, 0][..]).unwrap();
+    assert_eq!(request.op, Some(Op::Voice(VoiceRequest::default())));
+    let reply = Response::decode(&[0xa2, 1, 0][..]).unwrap();
+    assert_eq!(reply.result, Some(Outcome::Voice(VoiceResult::default())));
+}
+
+#[test]
+fn largest_voice_batch_preserves_sources_and_media_flags() {
+    let packets = (1..=16)
+        .map(|id| VoicePacket {
+            source: vec![id; 32],
+            packet: vec![id; 1400],
+            media: true,
+        })
+        .collect();
+    let reply = Response {
+        result: Some(Outcome::Voice(VoiceResult { packets })),
+    };
+    // Five bytes for the outer field, then 1,442 per nested packet.
+    assert_eq!(reply.encoded_len(), 23_077);
+    roundtrip(reply);
 }

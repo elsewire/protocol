@@ -1,6 +1,6 @@
 # Elsewire Protocol
 
-The [Elsewire 0.6.0 schema](awakening.proto) defines the Protobuf messages that clients and [Core](https://github.com/elsewire/server-core) exchange for accounts, profiles, direct messages, file transfers, groups, channels and Secret Chats. Conversations stay on one instance. The operator can read cloud messages and attachments.
+The [Elsewire 0.7.0 schema](awakening.proto) defines the Protobuf messages that clients and [Core](https://github.com/elsewire/server-core) exchange for accounts, profiles, direct messages, file transfers, groups, channels, Secret Chats and voice calls. Conversations stay on one instance. The operator can read cloud messages and attachments.
 
 ## Build and inspect
 
@@ -51,7 +51,7 @@ Elsewire 0.6.0 keeps wire version 1 and adds `Request.secret` (field 24) and `Re
 Each login generates its own key. Both participants exchange public cards in person or through an independently authenticated channel. Match the origin, instance and account ID from exact username lookup, then pin the full verified card. The server cannot authenticate a peer's public key for you.
 
 - Compute the mailbox as SHA-256 over ASCII `elsewire/secret-mailbox/v1`, one zero byte and the raw 32-byte session token. Never share the token.
-- A card starts with `ewsc1.` followed by unpadded base64url of the binary card. In order, encode the origin and instance as UTF-8 strings each prefixed by its byte count, then the account ID, 32-byte mailbox and 32-byte X25519 public key. Counts and ID are unsigned 64-bit big-endian integers. See [libelsewire](https://github.com/elsewire/libelsewire/blob/v0.6.0/src/secret_chat/crypto.rs) for canonical encoding and key validation.
+- A card starts with `ewsc1.` followed by unpadded base64url of the binary card. In order, encode the origin and instance as UTF-8 strings each prefixed by its byte count, then the account ID, 32-byte mailbox and 32-byte X25519 public key. Counts and ID are unsigned 64-bit big-endian integers. See [libelsewire](https://github.com/elsewire/libelsewire/blob/v0.7.0/src/secret_chat/crypto.rs) for canonical encoding and key validation.
 - Encrypt each nonblank message of up to 4,096 UTF-8 bytes without NULs in a fresh HPKE Auth context using DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305. Use ASCII `elsewire/secret-chat/v1` for `info`. Authenticate the binary sender card, binary recipient card and 16 raw UUIDv4 request bytes concatenated in that order as associated data. Prefix the sealed text and tag with the 32-byte encapsulated key.
 
 ### Relay
@@ -60,6 +60,16 @@ Each login generates its own key. Both participants exchange public cards in per
 2. Poll from `after = 0` with a separate cursor. Each page has up to 50 envelopes in ascending ID order within 512 KiB. Continue while `more` is true. Authenticate each envelope against its pinned sender and reject duplicate sender and request ID pairs. Commit the last processed ID with local history, including progress past discarded envelopes.
 
 The operator sees account IDs, mailboxes, lengths, request IDs and timing. It can drop, reorder or replay data and accept mail for inactive logins. A fresh login cannot retrieve the former mailbox. Envelopes can outlive sessions. This preview has no external audit, forward secrecy, rollback protection or secure erasure guarantee.
+
+## Voice calls
+
+Version 1 adds `Request.voice` (field 25) and `Response.voice` (field 20) in 0.7.0. Use the same authenticated `POST /v1` endpoint. One exchange can send a packet and drain the caller’s inbox.
+
+- Poll with an empty `VoiceRequest`. To send, set `destination` to the paired login’s 32-byte mailbox and `packet` to 1–1,400 bytes. Core derives `source` from the authenticated login. The `media` flag is an untrusted retention hint.
+- Expect up to 16 packets in `VoiceResult`. Core keeps control for up to 35 seconds and media for up to two seconds in a lossy, process-local queue. An empty result says nothing about the destination’s availability.
+- Check the source against the pinned card and authenticate each packet. [Call setup](https://github.com/elsewire/libelsewire/blob/v0.7.0/src/secret_chat/voice/signal.rs) uses HPKE Auth with separate `elsewire/voice/v1` context. A fresh call UUID binds the offer and answer to a `Noise_NNpsk0_25519_ChaChaPoly_SHA256` handshake. Both roles and contact choices are authenticated.
+
+[Encrypted media](https://github.com/elsewire/libelsewire/blob/v0.7.0/src/secret_chat/voice/media.rs) starts on the relay. Only mutual contact consent permits exchanging local endpoints and probing direct UDP. Require authenticated round trips before switching, fall back on loss of proof and continue checking the relay session. The operator sees traffic metadata. Direct peers learn each other’s local endpoint. This preview has no independent security audit.
 
 ## Groups and channels
 
