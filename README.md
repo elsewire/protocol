@@ -1,6 +1,6 @@
 # Elsewire Protocol
 
-The [Elsewire 0.4.0 schema](awakening.proto) defines the Protobuf messages that clients and [Core](https://github.com/elsewire/server-core) exchange for accounts, profiles, direct messages, file transfers, groups and channels. Conversations stay on one instance. The operator can read messages and attachments.
+The [Elsewire 0.6.0 schema](awakening.proto) defines the Protobuf messages that clients and [Core](https://github.com/elsewire/server-core) exchange for accounts, profiles, direct messages, file transfers, groups, channels and Secret Chats. Conversations stay on one instance. The operator can read cloud messages and attachments.
 
 ## Build and inspect
 
@@ -42,9 +42,28 @@ Persist a random 16-byte `request_id`, recipient and text before sending. If the
 
 Start each new session at cursor zero. Set `catch_up.after` to the last committed inbox cursor for that session. Apply each event by server message ID and advance the cursor in the same local transaction. A replay can update an existing message with a delivery confirmation. Continue while `more` is true. Keep cursors and tokens separate across sessions, accounts and instances.
 
+## Secret Chats
+
+Elsewire 0.6.0 keeps wire version 1 and adds `Request.secret` (field 24) and `Response.secret` (field 19). This preview supports direct text between two logins on different accounts. Keep the cloud and Secret Chats paths separate, including after a failed send.
+
+### Pairing and encryption
+
+Each login generates its own key. Both participants exchange public cards in person or through an independently authenticated channel. Match the origin, instance and account ID from exact username lookup, then pin the full verified card. The server cannot authenticate a peer's public key for you.
+
+- Compute the mailbox as SHA-256 over ASCII `elsewire/secret-mailbox/v1`, one zero byte and the raw 32-byte session token. Never share the token.
+- A card starts with `ewsc1.` followed by unpadded base64url of the binary card. In order, encode the origin and instance as UTF-8 strings each prefixed by its byte count, then the account ID, 32-byte mailbox and 32-byte X25519 public key. Counts and ID are unsigned 64-bit big-endian integers. See [libelsewire](https://github.com/elsewire/libelsewire/blob/v0.6.0/src/secret_chat/crypto.rs) for canonical encoding and key validation.
+- Encrypt each nonblank message of up to 4,096 UTF-8 bytes without NULs in a fresh HPKE Auth context using DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305. Use ASCII `elsewire/secret-chat/v1` for `info`. Authenticate the binary sender card, binary recipient card and 16 raw UUIDv4 request bytes concatenated in that order as associated data. Prefix the sealed text and tag with the 32-byte encapsulated key.
+
+### Relay
+
+1. Leave `actor_mailbox` empty. Core derives it from the authenticated login. Persist the request ID, recipient account, recipient mailbox and ciphertext before sending. The relay accepts 1–8,192 ciphertext bytes. Retry unchanged from the same login. An empty `SecretResult` acknowledges storage only. A changed retry returns `conflict`.
+2. Poll from `after = 0` with a separate cursor. Each page has up to 50 envelopes in ascending ID order within 512 KiB. Continue while `more` is true. Authenticate each envelope against its pinned sender and reject duplicate sender and request ID pairs. Commit the last processed ID with local history, including progress past discarded envelopes.
+
+The operator sees account IDs, mailboxes, lengths, request IDs and timing. It can drop, reorder or replay data and accept mail for inactive logins. A fresh login cannot retrieve the former mailbox. Envelopes can outlive sessions. This preview has no external audit, forward secrecy, rollback protection or secure erasure guarantee.
+
 ## Groups and channels
 
-Version 1 adds `Request.community` (field 23) and `Response.community` (field 18). Use a 0.4.0 server for these actions. Room activity does not advance the direct inbox cursor or generate receipts.
+Version 1 adds `Request.community` (field 23) and `Response.community` (field 18). These actions require server 0.4.0 or later. Room activity does not advance the direct inbox cursor or generate receipts.
 
 - `list` returns the caller's active `rooms` in descending ID order. To leave as a member or admin, send `set_member` with your own account as `target` and role `REMOVED`. Success returns the remaining rooms. Owners cannot leave.
 - `open`, `create`, `post`, `delete_post` and changes to other accounts return `detail` with the caller's role, active roster and up to 64 recent visible posts in ascending ID order.

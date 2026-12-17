@@ -53,6 +53,7 @@ message Request {
     Download download = 21;
     AuthRequest auth = 22;
     CommunityRequest community = 23;
+    SecretRequest secret = 24;
   }
 }
 message Session { bytes token = 1; Profile profile = 2; int64 expires_at_ms = 3; Device device = 4; }
@@ -82,6 +83,7 @@ message Response {
     Chunk chunk = 16;
     AuthResult auth = 17;
     CommunityResult community = 18;
+    SecretResult secret = 19;
   }
 }
 
@@ -218,3 +220,30 @@ message Room { uint64 id = 1; RoomKind kind = 2; string title = 3; RoomRole role
 message RoomMember { Profile profile = 1; RoomRole role = 2; }
 message Post { uint64 id = 1; Profile author = 2; string text = 3; int64 accepted_at_ms = 4; }
 message RoomDetail { Room room = 1; repeated RoomMember members = 2; repeated Post posts = 3; }
+
+// A mailbox is scoped to one authenticated login. Core supplies actor_mailbox.
+message SecretRequest {
+  bytes actor_mailbox = 1;
+  oneof action {
+    SecretSend send = 2;
+    SecretPoll poll = 3;
+  }
+}
+message SecretSend {
+  AccountId recipient = 1;
+  bytes recipient_mailbox = 2;
+  bytes request_id = 3;
+  bytes ciphertext = 4;
+}
+message SecretPoll { uint64 after = 1; }
+message SecretEnvelope {
+  uint64 id = 1;
+  AccountId sender = 2;
+  bytes sender_mailbox = 3;
+  bytes request_id = 4;
+  bytes ciphertext = 5;
+}
+message SecretResult {
+  repeated SecretEnvelope envelopes = 1;
+  bool more = 2;
+}
